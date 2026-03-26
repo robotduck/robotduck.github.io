@@ -145,7 +145,7 @@ controls.maxDistance = 24;
 
 const AUTO_PAN_SPEED = THREE.MathUtils.degToRad(5);
 const AUTO_ZOOM_HALF_CYCLE = 10;
-const USER_IDLE_RESUME_MS = 5000;
+const USER_IDLE_RESUME_MS = 2000;
 
 let activeScene = null;
 let activeDefinition = null;
