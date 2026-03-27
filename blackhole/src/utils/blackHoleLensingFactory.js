@@ -136,72 +136,27 @@ export function createBlackHoleLensingFactory({ THREE, scene, camera, renderer, 
         return true;
       }
 
-      vec3 lensDirection(vec3 rayDir, vec3 bhDir) {
-        float cosTheta = clamp(dot(rayDir, bhDir), -0.9999, 0.9999);
-        float theta = acos(cosTheta);
-        vec3 tangent = rayDir - bhDir * cosTheta;
-        float tangentLen = length(tangent);
-        if (tangentLen < 1e-5) {
-          tangent = normalize(cross(bhDir, vec3(0.0, 1.0, 0.0) + vec3(0.001, 0.0, 0.0)));
-        } else {
-          tangent /= tangentLen;
-        }
-
-        float rs = uBlackHoleAngularRadius;
-        float photon = 0.23;
-        float srcTheta = theta;
-
-        if (uMode == 0) {
-          float deflect = 0.0;
-          if (theta > rs) {
-            float focus = smoothstep(0.95, photon, theta);
-            deflect = focus * (0.16 / (theta + 0.08) + 0.18 * exp(-theta * 2.5));
-          }
-          srcTheta = theta + deflect;
-        } else {
-          float impact = max(theta - rs, 0.012);
-          float deflect = 0.0;
-          if (theta > rs) {
-            float nearRing = smoothstep(0.58, photon, theta);
-            float farField = 0.028 / max(theta, 0.18);
-            float strongField = 0.036 / impact;
-            deflect = mix(farField, strongField, nearRing);
-            deflect = min(deflect, 1.85);
-          }
-          srcTheta = theta + deflect;
-        }
-
-        srcTheta = clamp(srcTheta, 0.0, PI - 0.001);
-        return normalize(cos(srcTheta) * bhDir + sin(srcTheta) * tangent);
-      }
-
-      vec4 renderAccretion(vec3 rayOrigin, vec3 rayDir, vec3 bhDir, float theta, float sphereHit, out float nearMask) {
+      void getDiskBasis(out vec3 diskNormal, out vec3 diskX, out vec3 diskY) {
         vec3 worldUp = vec3(0.0, 1.0, 0.0);
         vec3 worldForward = vec3(0.0, 0.0, 1.0);
-        vec3 diskNormal = normalize(vec3(0.0, 0.76, 0.65));
-        vec3 diskX = normalize(cross(diskNormal, worldUp));
+        diskNormal = normalize(vec3(0.0, 0.76, 0.65));
+        diskX = normalize(cross(diskNormal, worldUp));
         if (length(diskX) < 0.001) {
           diskX = normalize(cross(diskNormal, worldForward));
         }
-        vec3 diskY = normalize(cross(diskNormal, diskX));
-        vec3 cameraDir = normalize(rayOrigin);
+        diskY = normalize(cross(diskNormal, diskX));
+      }
 
-        float tDisk;
-        vec2 plane;
-        float planeSide;
-        if (!intersectDisk(rayOrigin, rayDir, diskNormal, diskX, diskY, tDisk, plane, planeSide)) {
-          nearMask = 0.0;
-          return vec4(0.0);
-        }
-
-        vec3 hit = rayOrigin + rayDir * tDisk;
-        float nearSide = dot(normalize(hit), cameraDir);
-        nearMask = smoothstep(-0.06, 0.18, nearSide);
-
-        if (sphereHit > 0.0 && tDisk > sphereHit && nearMask < 0.5) {
-          return vec4(0.0);
-        }
-
+      vec4 shadeAccretionSample(
+        vec2 plane,
+        vec3 rayDir,
+        vec3 diskNormal,
+        vec3 diskX,
+        vec3 diskY,
+        float theta,
+        float nearMask,
+        float alphaScale
+      ) {
         float radial = length(plane);
         float angle = atan(plane.y, plane.x);
 
@@ -261,12 +216,119 @@ export function createBlackHoleLensingFactory({ THREE, scene, camera, renderer, 
         alpha *= mix(1.15, beaming, float(uMode) * 0.85 + 0.15);
         alpha *= 0.92 + smoothstep(innerRadius, innerRadius + 0.18, radial) * 0.18;
         alpha *= mix(0.92, 1.16, nearMask);
+        alpha *= alphaScale;
 
         float photonOuter = uBlackHoleAngularRadius * 2.1;
         float photonInner = uBlackHoleAngularRadius * 1.45;
         float photon = smoothstep(photonOuter, photonInner, theta) * smoothstep(uBlackHoleAngularRadius, photonInner, theta);
         color += mix(vec3(0.36, 0.76, 1.0), vec3(1.0, 0.88, 0.64), float(uMode)) * photon * 0.85;
         return vec4(color, clamp(alpha, 0.0, 1.0));
+      }
+
+      vec3 lensDirection(vec3 rayDir, vec3 bhDir) {
+        float cosTheta = clamp(dot(rayDir, bhDir), -0.9999, 0.9999);
+        float theta = acos(cosTheta);
+        vec3 tangent = rayDir - bhDir * cosTheta;
+        float tangentLen = length(tangent);
+        if (tangentLen < 1e-5) {
+          tangent = normalize(cross(bhDir, vec3(0.0, 1.0, 0.0) + vec3(0.001, 0.0, 0.0)));
+        } else {
+          tangent /= tangentLen;
+        }
+
+        float rs = uBlackHoleAngularRadius;
+        float photon = 0.23;
+        float srcTheta = theta;
+
+        if (uMode == 0) {
+          float deflect = 0.0;
+          if (theta > rs) {
+            float focus = smoothstep(0.95, photon, theta);
+            deflect = focus * (0.16 / (theta + 0.08) + 0.18 * exp(-theta * 2.5));
+          }
+          srcTheta = theta + deflect;
+        } else {
+          float impact = max(theta - rs, 0.012);
+          float deflect = 0.0;
+          if (theta > rs) {
+            float nearRing = smoothstep(0.58, photon, theta);
+            float farField = 0.028 / max(theta, 0.18);
+            float strongField = 0.036 / impact;
+            deflect = mix(farField, strongField, nearRing);
+            deflect = min(deflect, 1.85);
+          }
+          srcTheta = theta + deflect;
+        }
+
+        srcTheta = clamp(srcTheta, 0.0, PI - 0.001);
+        return normalize(cos(srcTheta) * bhDir + sin(srcTheta) * tangent);
+      }
+
+      vec4 renderAccretion(vec3 rayOrigin, vec3 rayDir, vec3 bhDir, float theta, float sphereHit, out float nearMask) {
+        vec3 diskNormal;
+        vec3 diskX;
+        vec3 diskY;
+        getDiskBasis(diskNormal, diskX, diskY);
+        vec3 cameraDir = normalize(rayOrigin);
+
+        float tDisk;
+        vec2 plane;
+        float planeSide;
+        if (!intersectDisk(rayOrigin, rayDir, diskNormal, diskX, diskY, tDisk, plane, planeSide)) {
+          nearMask = 0.0;
+          return vec4(0.0);
+        }
+
+        vec3 hit = rayOrigin + rayDir * tDisk;
+        float nearSide = dot(normalize(hit), cameraDir);
+        nearMask = smoothstep(-0.06, 0.18, nearSide);
+
+        if (sphereHit > 0.0 && tDisk > sphereHit && nearMask < 0.5) {
+          return vec4(0.0);
+        }
+
+        return shadeAccretionSample(plane, rayDir, diskNormal, diskX, diskY, theta, nearMask, 1.0);
+      }
+
+      vec4 renderLensedAccretion(vec3 rayOrigin, vec3 lensedDir, vec3 bhDir, float theta) {
+        vec3 diskNormal;
+        vec3 diskX;
+        vec3 diskY;
+        getDiskBasis(diskNormal, diskX, diskY);
+
+        float tDisk;
+        vec2 plane;
+        float planeSide;
+        if (!intersectDisk(rayOrigin, lensedDir, diskNormal, diskX, diskY, tDisk, plane, planeSide)) {
+          return vec4(0.0);
+        }
+
+        vec3 hit = rayOrigin + lensedDir * tDisk;
+        float farMask = 1.0 - smoothstep(-0.06, 0.16, dot(normalize(hit), normalize(rayOrigin)));
+        vec3 upSeed = abs(bhDir.y) > 0.92 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+        vec3 right = normalize(cross(upSeed, bhDir));
+        vec3 up = normalize(cross(bhDir, right));
+        float forward = max(dot(lensedDir, bhDir), 0.001);
+        vec2 lensPlane = vec2(dot(lensedDir, right), dot(lensedDir, up)) / forward;
+        float arcRadius = length(lensPlane);
+        float verticalArc = abs(lensPlane.y) / max(arcRadius, 0.001);
+
+        float arcBandOuter = uBlackHoleAngularRadius * 2.22;
+        float arcBandInner = uBlackHoleAngularRadius * 1.34;
+        float ringMask = smoothstep(arcBandOuter, arcBandInner, theta) * smoothstep(uBlackHoleAngularRadius * 1.02, arcBandInner, theta);
+        float silhouetteGuard = smoothstep(uBlackHoleAngularRadius * 1.02, uBlackHoleAngularRadius * 1.2, theta);
+        float arcTightness = smoothstep(uBlackHoleAngularRadius * 1.9, uBlackHoleAngularRadius * 1.28, arcRadius);
+        float verticalMask = smoothstep(0.18, 0.72, verticalArc);
+        float alphaScale = farMask * ringMask * silhouetteGuard * arcTightness * verticalMask * 1.32;
+
+        if (alphaScale <= 0.0001) {
+          return vec4(0.0);
+        }
+
+        vec4 lensedDisk = shadeAccretionSample(plane, lensedDir, diskNormal, diskX, diskY, theta, 1.0, alphaScale);
+        lensedDisk.rgb *= 1.18 + ringMask * 0.42;
+        lensedDisk.rgb += vec3(1.0, 0.92, 0.78) * ringMask * verticalMask * 0.18;
+        return lensedDisk;
       }
 
       void main() {
@@ -292,13 +354,16 @@ export function createBlackHoleLensingFactory({ THREE, scene, camera, renderer, 
 
         float diskNearMask;
         vec4 disk = renderAccretion(rayOrigin, rayDir, bhDir, theta, hitsSphere ? sphereHit : -1.0, diskNearMask);
+        vec4 lensedDisk = renderLensedAccretion(rayOrigin, sampleDir, bhDir, theta);
         color = mix(color, disk.rgb, disk.a);
+        color = mix(color, lensedDisk.rgb, lensedDisk.a);
         color += mix(vec3(0.16, 0.28, 0.55), vec3(0.58, 0.76, 1.0), float(uMode)) * outerGlow;
         color += mix(vec3(0.18, 0.34, 0.68), vec3(1.0, 0.82, 0.58), float(uMode)) * horizonGlow * 0.35;
 
         if (hitsSphere) {
           color = vec3(0.0);
           color += mix(vec3(0.18, 0.34, 0.68), vec3(1.0, 0.82, 0.58), float(uMode)) * horizonGlow * 0.22;
+          color = mix(color, lensedDisk.rgb, lensedDisk.a);
           color = mix(color, disk.rgb, disk.a * diskNearMask);
         }
 
